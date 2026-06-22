@@ -1,0 +1,20 @@
+# Secrets and local config
+gateway/.env
+robot-agent/.env
+gateway/keys/
+gateway/recordings/
+gateway/known_hosts/
+
+# Python
+**/.venv/
+**/__pycache__/
+**/*.py[cod]
+**/*.egg-info/
+**/.pytest_cache/
+**/.mypy_cache/
+
+# Editor / OS
+.DS_Store
+*.swp
+.idea/
+.vscode/

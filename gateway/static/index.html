@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Aurora Student Terminal</title>
+    <link rel="stylesheet" href="https://esm.sh/@xterm/xterm@5/css/xterm.css" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Aurora Student Terminal</h1>
+      <div id="user-bar" class="hidden">
+        <span id="user-label"></span>
+        <button id="logout-btn" class="secondary" type="button">Log out</button>
+      </div>
+    </header>
+
+    <main>
+      <section id="login-section" class="card">
+        <h2>Sign in</h2>
+        <form id="login-form">
+          <label for="username">Username</label>
+          <input id="username" name="username" autocomplete="username" required />
+
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required />
+
+          <button type="submit">Log in</button>
+          <p id="login-error" class="error hidden"></p>
+        </form>
+      </section>
+
+      <section id="session-section" class="card hidden">
+        <h2>Start a session</h2>
+        <label for="mode">ROS mode</label>
+        <select id="mode">
+          <option value="sandbox">Sandbox (isolated ROS domain)</option>
+          <option value="robot">Robot (shared live domain, single occupancy)</option>
+        </select>
+        <button id="start-session-btn" type="button">Start terminal session</button>
+        <p id="session-error" class="error hidden"></p>
+      </section>
+
+      <section id="terminal-section" class="hidden">
+        <div class="toolbar">
+          <span><span id="status-dot" class="status-dot"></span><span id="session-status">Disconnected</span></span>
+          <button id="end-session-btn" class="secondary" type="button">End session</button>
+        </div>
+        <div id="terminal-wrap">
+          <div id="terminal"></div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module">
+      import { openTerminal } from "/terminal.js";
+
+      const TOKEN_KEY = "aurora_token";
+      let token = localStorage.getItem(TOKEN_KEY);
+      let sessionId = null;
+      let terminalHandle = null;
+
+      const loginSection = document.getElementById("login-section");
+      const sessionSection = document.getElementById("session-section");
+      const terminalSection = document.getElementById("terminal-section");
+      const userBar = document.getElementById("user-bar");
+      const userLabel = document.getElementById("user-label");
+      const loginError = document.getElementById("login-error");
+      const sessionError = document.getElementById("session-error");
+      const sessionStatus = document.getElementById("session-status");
+      const statusDot = document.getElementById("status-dot");
+
+      function parseJwtSub(jwt) {
+        try {
+          const payload = JSON.parse(atob(jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+          return payload.sub || "student";
+        } catch {
+          return "student";
+        }
+      }
+
+      function showLoggedIn() {
+        loginSection.classList.add("hidden");
+        sessionSection.classList.remove("hidden");
+        userBar.classList.remove("hidden");
+        userLabel.textContent = parseJwtSub(token);
+      }
+
+      function showLoggedOut() {
+        token = null;
+        localStorage.removeItem(TOKEN_KEY);
+        loginSection.classList.remove("hidden");
+        sessionSection.classList.add("hidden");
+        terminalSection.classList.add("hidden");
+        userBar.classList.add("hidden");
+      }
+
+      async function api(path, options = {}) {
+        const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const resp = await fetch(path, { ...options, headers });
+        const text = await resp.text();
+        let data = null;
+        try {
+          data = text ? JSON.parse(text) : null;
+        } catch {
+          data = { detail: text };
+        }
+        if (!resp.ok) {
+          throw new Error(data?.detail || `HTTP ${resp.status}`);
+        }
+        return data;
+      }
+
+      document.getElementById("login-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        loginError.classList.add("hidden");
+        try {
+          const body = {
+            username: document.getElementById("username").value,
+            password: document.getElementById("password").value,
+          };
+          const data = await api("/api/login", { method: "POST", body: JSON.stringify(body) });
+          token = data.token;
+          localStorage.setItem(TOKEN_KEY, token);
+          showLoggedIn();
+        } catch (err) {
+          loginError.textContent = err.message;
+          loginError.classList.remove("hidden");
+        }
+      });
+
+      document.getElementById("logout-btn").addEventListener("click", async () => {
+        if (sessionId) await endSession();
+        showLoggedOut();
+      });
+
+      async function endSession() {
+        if (sessionId && token) {
+          try {
+            await api(`/api/session/${sessionId}`, { method: "DELETE" });
+          } catch {
+            /* session may already be gone */
+          }
+        }
+        sessionId = null;
+        if (terminalHandle?.dispose) terminalHandle.dispose();
+        if (terminalHandle?.ws?.readyState === WebSocket.OPEN) terminalHandle.ws.close();
+        terminalHandle = null;
+        terminalSection.classList.add("hidden");
+        sessionSection.classList.remove("hidden");
+        statusDot.classList.remove("live");
+        sessionStatus.textContent = "Disconnected";
+      }
+
+      document.getElementById("end-session-btn").addEventListener("click", endSession);
+
+      document.getElementById("start-session-btn").addEventListener("click", async () => {
+        sessionError.classList.add("hidden");
+        try {
+          const mode = document.getElementById("mode").value;
+          const data = await api("/api/session", {
+            method: "POST",
+            body: JSON.stringify({ mode }),
+          });
+          sessionId = data.session_id;
+          sessionSection.classList.add("hidden");
+          terminalSection.classList.remove("hidden");
+          statusDot.classList.add("live");
+          sessionStatus.textContent = `Connected (${mode})`;
+
+          const mount = document.getElementById("terminal");
+          mount.innerHTML = "";
+          terminalHandle = await openTerminal(data.ws_url, mount);
+        } catch (err) {
+          sessionError.textContent = err.message;
+          sessionError.classList.remove("hidden");
+        }
+      });
+
+      if (token) showLoggedIn();
+    </script>
+  </body>
+</html>

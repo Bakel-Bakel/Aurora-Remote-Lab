@@ -1,0 +1,15 @@
+[Unit]
+Description=Aurora Robot Agent
+After=network-online.target docker.service tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=aurora
+WorkingDirectory=/home/aurora/aurora-remote-lab/robot-agent
+EnvironmentFile=/home/aurora/aurora-remote-lab/robot-agent/.env
+ExecStart=/home/aurora/aurora-remote-lab/robot-agent/run-agent.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
